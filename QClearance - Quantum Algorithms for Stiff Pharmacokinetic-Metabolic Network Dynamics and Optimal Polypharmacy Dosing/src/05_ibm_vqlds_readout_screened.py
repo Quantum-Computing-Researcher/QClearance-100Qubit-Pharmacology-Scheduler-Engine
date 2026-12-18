@@ -21,7 +21,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 # NumPy and Pandas reconstruct physical Osimertinib & metabolite trajectories from counts
 import numpy as np
@@ -29,8 +28,6 @@ import pandas as pd
 
 # Qiskit core transpiler and Runtime V2 hardware interface (qiskit-ibm-runtime >= 0.50)
 from qiskit import QuantumCircuit
-from qiskit.circuit.library import CZGate, Measure, SXGate
-from qiskit.transpiler import InstructionProperties, Target
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
 from qiskit_ibm_runtime.utils.validations import validate_isa_circuits
@@ -245,31 +242,6 @@ def select_readout_screened_8q_chain(backend) -> tuple:
     return best_path, q_meas_list, bond_cz_list, sorted(list(excluded))
 
 
-def backend_from_calibration_csv(csv_path: Path, name: str) -> SimpleNamespace:
-    """
-    Offline stand-in for a live backend: a Target carrying the readout, sx and CZ errors
-    of an IBM Quantum calibration CSV export (see `device calibrations IBM/`), so
-    `select_readout_screened_8q_chain` can run without an IBM Quantum account.
-    """
-    df = pd.read_csv(csv_path)
-    qubits = df["Qubit"].astype(int)
-    target = Target(num_qubits=len(df))
-    target.add_instruction(Measure(), {
-        (q,): InstructionProperties(error=float(e)) for q, e in zip(qubits, df["Readout assignment error"])
-    })
-    target.add_instruction(SXGate(), {
-        (q,): InstructionProperties(error=float(e)) for q, e in zip(qubits, df["\u221ax (sx) error"])
-    })
-    cz_props = {}
-    for q, cell in zip(qubits, df["CZ error"]):
-        for item in str(cell).split(";"):  # "neighbour:error;neighbour:error"
-            if ":" in item:
-                nbr, err = item.split(":")
-                cz_props[(q, int(nbr))] = InstructionProperties(error=float(err))
-    target.add_instruction(CZGate(), cz_props)
-    return SimpleNamespace(target=target, num_qubits=len(df), name=name)
-
-
 def connect_ibm_service(token: str = None, channel: str = "ibm_quantum_platform", instance: str = None) -> QiskitRuntimeService:
     """Connect to QiskitRuntimeService using explicit token/CRN or saved local credentials."""
     kwargs = {"channel": channel}
@@ -428,19 +400,7 @@ def main() -> None:
     parser.add_argument("--wait", action="store_true", help="Wait synchronously for hardware queue completion")
     parser.add_argument("--fetch-job", type=str, default=None, help="Retrieve results from a previously submitted Job ID")
     parser.add_argument("--redecode-local", action="store_true", help="Re-decode from ibm_screened_raw_counts.json")
-    parser.add_argument("--calibration-csv", type=Path, default=None,
-                        help="Offline: screen a calibration CSV export and print the selected 8-qubit chain (no token, no job)")
     args = parser.parse_args()
-
-    if args.calibration_csv is not None:
-        chain, meas_errs, cz_errs, excluded = select_readout_screened_8q_chain(
-            backend_from_calibration_csv(args.calibration_csv, args.backend)
-        )
-        print(f"Excluded empirical TLS readout-defect qubits from 04 run: {excluded}")
-        print(f"Selected clean 8-qubit chain : {chain}")
-        print(f"Calibrated readout errors    : {meas_errs} (mean = {np.mean(meas_errs):.4f})")
-        print(f"Calibrated 2Q CZ gate errors : {cz_errs} (mean = {np.mean(cz_errs):.5f})")
-        return
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 

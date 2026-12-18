@@ -1,8 +1,0 @@
-numpy
-scipy
-pandas
-openpyxl
-matplotlib
-qiskit>=2.5.0
-qiskit-aer>=0.17.0
-qiskit-ibm-runtime>=0.50.0
