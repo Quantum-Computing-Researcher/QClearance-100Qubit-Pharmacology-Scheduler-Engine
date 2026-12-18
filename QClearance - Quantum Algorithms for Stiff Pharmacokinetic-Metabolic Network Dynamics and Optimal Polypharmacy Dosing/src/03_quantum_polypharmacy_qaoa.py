@@ -29,6 +29,7 @@ Outputs written to `results/03_polypharmacy_qaoa/`:
 """
 
 from pathlib import Path
+import argparse
 import json
 
 # Scientific stack for exact Ising enumeration, cavity gauge weights, and optimization
@@ -577,8 +578,93 @@ def run_large_scale_mps_benchmark(
     return pd.DataFrame(scaling_rows)
 
 
+def build_schedule_table(df_poly: pd.DataFrame, opt_spins: list) -> tuple:
+    """
+    Decode ground-state spins into the morning/evening schedule table and return it with
+    the anchor drug's (row 0) dosing-window CYP3A4 load and the all-at-once load.
+    """
+    ddi = df_poly["hepatic_ddi_ratio_I_over_Ki"].to_numpy(dtype=float)
+    spins = np.asarray(opt_spins)
+    df_sched = pd.DataFrame({
+        "drug_node": df_poly["drug_node"],
+        "chembl_id": df_poly["chembl_id"],
+        "drug_name": df_poly["drug_name"],
+        "clinical_role": df_poly["clinical_role"],
+        "extracted_potency_uM": df_poly["extracted_potency_uM"],
+        "elimination_t12_h": df_poly["elimination_t12_h"].astype(float) if "elimination_t12_h" in df_poly else np.nan,
+        "hepatic_ddi_ratio_I_over_Ki": ddi,
+        "optimal_spin": spins,
+        "assigned_window": np.where(spins == 1, "08:00 Morning", "20:00 Evening"),
+    })
+    anchor_window_load = float(ddi[spins == spins[0]].sum())
+    return df_sched, anchor_window_load, float(ddi.sum())
+
+
+MAX_EXACT_DRUGS = 20  # exact_ising_spectrum enumerates 2^N states (2^20 x 20 floats ~ 170 MB)
+
+
+def schedule_custom_regimen(input_csv: Path, output_dir: Path) -> pd.DataFrame:
+    """
+    Schedule a user-supplied drug list (same columns as the curated 10-drug table).
+    Row 0 is the anchor drug and is pinned to 08:00 Morning. Only the exact classical
+    ground state is computed; the 10-drug QAOA/MPS benchmarks are skipped.
+    """
+    df = pd.read_csv(input_csv)
+    required = ["drug_name", "therapeutic_conc_uM", "extracted_potency_uM"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"{input_csv}: missing required column(s) {missing}")
+    if not 2 <= len(df) <= MAX_EXACT_DRUGS:
+        raise ValueError(f"{input_csv}: need 2..{MAX_EXACT_DRUGS} drugs for exact scheduling, got {len(df)}")
+    for col in required[1:]:
+        vals = pd.to_numeric(df[col], errors="coerce")
+        if vals.isna().any() or (vals <= 0).any():
+            raise ValueError(f"{input_csv}: column '{col}' must be numeric and > 0 on every row")
+        df[col] = vals
+
+    if "hepatic_ddi_ratio_I_over_Ki" not in df.columns:
+        df["hepatic_ddi_ratio_I_over_Ki"] = df["therapeutic_conc_uM"] / df["extracted_potency_uM"]
+    if "drug_node" not in df.columns:
+        df["drug_node"] = [f"D{i + 1}" for i in range(len(df))]
+    for col in ("chembl_id", "clinical_role"):
+        if col not in df.columns:
+            df[col] = ""
+
+    h_vec, j_mat = build_10drug_ising_couplings(df)
+    spec = exact_ising_spectrum(h_vec, j_mat)
+    df_sched, anchor_load, total_load = build_schedule_table(df, spec["opt_spins"])
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    df_sched.to_csv(output_dir / "custom_regimen_schedule.csv", index=False)
+    pd.DataFrame(j_mat, index=df["drug_name"], columns=df["drug_name"]).to_csv(output_dir / "custom_regimen_ising_J_matrix.csv")
+    summary = {
+        "n_drugs": len(df),
+        "anchor_drug": str(df["drug_name"].iloc[0]),
+        "ground_state_energy": round(spec["e_min"], 4),
+        "simultaneous_cyp3a4_ddi_sum": round(total_load, 4),
+        "staggered_anchor_window_ddi_sum": round(anchor_load, 4),
+        "cyp3a4_co_inhibition_reduction_pct": round(100.0 * (1.0 - anchor_load / max(total_load, 1e-9)), 2),
+    }
+    with open(output_dir / "custom_regimen_summary.json", "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, indent=2)
+
+    print(df_sched[["drug_node", "drug_name", "hepatic_ddi_ratio_I_over_Ki", "assigned_window"]].to_string(index=False))
+    print(json.dumps(summary, indent=2))
+    return df_sched
+
+
 def main() -> None:
     """Execute honest 10-drug polypharmacy QAOA and 10-to-100 qubit MPS + SABRE benchmarks."""
+    parser = argparse.ArgumentParser(description="QClearance polypharmacy scheduler and HH-CD-QAOA benchmarks.")
+    parser.add_argument("--input", type=Path, default=None,
+                        help="Schedule your own drug list CSV (row 0 = anchor drug) instead of running the 10-drug benchmarks")
+    parser.add_argument("--output-dir", type=Path, default=Path("custom_regimen_results"),
+                        help="Where --input writes its schedule (default: ./custom_regimen_results)")
+    args = parser.parse_args()
+    if args.input is not None:
+        schedule_custom_regimen(args.input, args.output_dir)
+        return
+
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     print("[1/4] Loading curated 10-drug CYP3A4 polypharmacy table from data/...")
     df_poly = pd.read_csv(DATA_DIR / "master_polypharmacy_10drug_inputs.csv")
@@ -602,36 +688,9 @@ def main() -> None:
     df_scale.to_csv(RESULTS_DIR / "heavy_hex_scaling_10_to_100q.csv", index=False)
 
     # Decode exact clinical morning/evening schedule and compare hepatic CYP3A4 load
-    opt_spins = spec_dense["opt_spins"]
-    schedule_rows = []
-    morning_ddi_load = 0.0
-    evening_ddi_load = 0.0
-    total_simultaneous_load = float(df_poly["hepatic_ddi_ratio_I_over_Ki"].sum())
-
-    for idx, row in df_poly.iterrows():
-        spin_val = opt_spins[idx]
-        slot_label = "08:00 Morning" if spin_val == 1 else "20:00 Evening"
-        if spin_val == 1:
-            morning_ddi_load += float(row["hepatic_ddi_ratio_I_over_Ki"])
-        else:
-            evening_ddi_load += float(row["hepatic_ddi_ratio_I_over_Ki"])
-
-        schedule_rows.append({
-            "drug_node": row["drug_node"],
-            "chembl_id": row["chembl_id"],
-            "drug_name": row["drug_name"],
-            "clinical_role": row["clinical_role"],
-            "extracted_potency_uM": row["extracted_potency_uM"],
-            "elimination_t12_h": float(row["elimination_t12_h"]) if "elimination_t12_h" in row else np.nan,
-            "hepatic_ddi_ratio_I_over_Ki": row["hepatic_ddi_ratio_I_over_Ki"],
-            "optimal_spin": spin_val,
-            "assigned_window": slot_label
-        })
-
-    df_sched = pd.DataFrame(schedule_rows)
+    df_sched, osimertinib_window_load, total_simultaneous_load = build_schedule_table(df_poly, spec_dense["opt_spins"])
     df_sched.to_csv(RESULTS_DIR / "polypharmacy_10drug_schedule.csv", index=False)
 
-    osimertinib_window_load = morning_ddi_load if opt_spins[0] == 1 else evening_ddi_load
     summary = {
         "ground_state_energy_dense_10drug": round(spec_dense["e_min"], 4),
         "worst_case_simultaneous_energy": round(float(np.sum(h_vec) + np.sum(np.triu(j_mat, 1))), 4),

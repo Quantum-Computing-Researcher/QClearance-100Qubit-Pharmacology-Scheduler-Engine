@@ -132,6 +132,8 @@ All experimental parameters are derived from open, audited chemical biology and 
 ```text
 QClearance-100Qubit-Pharmacology-Scheduler-Engine/
 ├── README.md                                          # This documentation
+├── requirements.txt                                   # Python dependencies
+├── tests/                                             # Offline smoke tests (pytest)
 ├── LICENSE                                            # Dual License (PolyForm Noncommercial 1.0.0 / Commercial)
 ├── assets/
 │   └── qclearance-banner.png                          # Repository banner & GitHub Social Preview (1280x640)
@@ -171,7 +173,7 @@ QClearance-100Qubit-Pharmacology-Scheduler-Engine/
 ### Environment Setup
 Install dependencies (Python 3.10+ recommended; tested on Python 3.13):
 ```bash
-pip install numpy scipy pandas openpyxl matplotlib qiskit>=2.5.0 qiskit-aer>=0.17.0 qiskit-ibm-runtime>=0.50.0
+pip install -r requirements.txt
 ```
 
 ### Execution Steps
@@ -205,6 +207,25 @@ cd "QClearance - Quantum Algorithms for Stiff Pharmacokinetic-Metabolic Network 
      python src/04_run_ibm_quantum_hardware.py --redecode-local
      python src/05_ibm_vqlds_readout_screened.py --redecode-local
      ```
+
+5. **Schedule Your Own Drug List:**
+   ```bash
+   python src/03_quantum_polypharmacy_qaoa.py --input my_regimen.csv --output-dir my_results
+   ```
+   The CSV needs the columns `drug_name`, `therapeutic_conc_uM`, and `extracted_potency_uM` ($K_i$ or $\mathrm{IC}_{50}$ in $\mu\mathrm{M}$); the other columns of `data/master_polypharmacy_10drug_inputs.csv` are optional. The first row is the anchor drug and is pinned to 08:00 Morning. Solves the exact classical ground state for 2--20 drugs and writes the schedule, Ising $J$ matrix, and a summary JSON; the QAOA benchmarks are skipped.
+
+6. **Offline TLS Readout Screening (No IBM Account):**
+   ```bash
+   python src/05_ibm_vqlds_readout_screened.py --calibration-csv "device calibrations IBM/2 ibm_marrakesh_calibrations_2026-11-04T08_48_39Z_For_05_ibm_vqlds_read.csv"
+   ```
+   Runs the same closed-loop chain selection on a calibration CSV export instead of a live backend and prints the selected 8-qubit chain. No job is submitted.
+
+### Tests
+```bash
+pip install pytest
+pytest -q
+```
+Offline smoke tests (also run by GitHub Actions on every push and pull request).
 
 ---
 
