@@ -132,6 +132,8 @@ All experimental parameters are derived from open, audited chemical biology and 
 ```text
 QClearance-100Qubit-Pharmacology-Scheduler-Engine/
 ├── README.md                                          # This documentation
+├── requirements.txt                                   # Python dependencies
+├── tests/                                             # Offline smoke tests (pytest)
 ├── LICENSE                                            # Dual License (PolyForm Noncommercial 1.0.0 / Commercial)
 ├── assets/
 │   └── qclearance-banner.png                          # Repository banner & GitHub Social Preview (1280x640)
@@ -171,7 +173,13 @@ QClearance-100Qubit-Pharmacology-Scheduler-Engine/
 ### Environment Setup
 Install dependencies (Python 3.10+ recommended; tested on Python 3.13):
 ```bash
-pip install numpy scipy pandas openpyxl matplotlib qiskit>=2.5.0 qiskit-aer>=0.17.0 qiskit-ibm-runtime>=0.50.0
+pip install -r requirements.txt
+```
+
+Run the offline smoke tests (also run by GitHub Actions on every push and pull request):
+```bash
+pip install pytest
+pytest -q
 ```
 
 ### Execution Steps
