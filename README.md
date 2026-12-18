@@ -92,6 +92,10 @@ Experiments were executed on the **156-qubit IBM Heron r2** superconducting proc
 ### Closed-Loop TLS Readout Defect Screening
 * **The Problem:** In Job `dblf0qhkbkrc73cnk6mg`, physical qubits Q86 and Q87 were afflicted by microscopic Two-Level System (TLS) defect noise. Q86 dephasing time collapsed to $T_2 = 10.38\,\mu\mathrm{s}$, causing empirical readout flip errors to surge to $P(1|0) = 22.75\%$ on Q86 and $14.43\%$ on Q87 (mean 8-qubit readout error $5.48\%$). Noise amplification during Richardson ZNE corrupted fine-scale metabolite amplitudes.
 * **The Solution:** Our closed-loop screening protocol (`05_ibm_vqlds_readout_screened.py`) screened the live calibration manifold, excluded qubits with $>4\%$ error, and selected the low-noise chain `[44, 43, 56, 63, 64, 65, 77, 85]`. Readout error dropped to $1.42\%$, restoring monotonic ZNE mitigation to $R^2 = 0.8455$ and recovering clinical exposure within $1.16\%$--$4.93\%$ of implicit Radau IIA classical integration.
+* **Offline Reproduction (No IBM Account):** The same chain selection runs on a calibration CSV export instead of a live backend and prints the selected 8-qubit chain; no job is submitted:
+  ```bash
+  python src/05_ibm_vqlds_readout_screened.py --calibration-csv "device calibrations IBM/2 ibm_marrakesh_calibrations_2026-11-04T08_48_39Z_For_05_ibm_vqlds_read.csv"
+  ```
 
 ### Table 3. Conceptual & Computational Comparison: Classical Implicit Radau IIA vs. QClearance Framework
 
