@@ -206,6 +206,12 @@ cd "QClearance - Quantum Algorithms for Stiff Pharmacokinetic-Metabolic Network 
      python src/05_ibm_vqlds_readout_screened.py --redecode-local
      ```
 
+5. **Schedule Your Own Drug List:**
+   ```bash
+   python src/03_quantum_polypharmacy_qaoa.py --input my_regimen.csv --output-dir my_results
+   ```
+   The CSV needs the columns `drug_name`, `therapeutic_conc_uM`, and `extracted_potency_uM` ($K_i$ or $\mathrm{IC}_{50}$ in $\mu\mathrm{M}$); the other columns of `data/master_polypharmacy_10drug_inputs.csv` are optional. The first row is the anchor drug and is pinned to 08:00 Morning. Solves the exact classical ground state for 2--20 drugs and writes the schedule, Ising $J$ matrix, and a summary JSON; the QAOA benchmarks are skipped.
+
 ---
 
 ## 7. Dual-License & Strict Corporate Restriction
